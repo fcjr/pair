@@ -94,12 +94,6 @@ func runWatch(cmd *cobra.Command, args []string) error {
 				continue
 			}
 
-			// Record initial state if not seen before
-			if _, ok := d.GetState(event.Path); !ok {
-				// For new files, we don't have previous state
-				// Record current state after generating diff
-			}
-
 			// Generate diff
 			diff, err := d.GenerateDiff(event.Path)
 			if err != nil {

@@ -7,6 +7,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"github.com/fcjr/pair/internal/config"
 )
 
 func acquireLock(lockPath string) (*os.File, error) {
@@ -16,7 +18,7 @@ func acquireLock(lockPath string) (*os.File, error) {
 	}
 
 	// Try to acquire exclusive lock with timeout
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(config.LockTimeout)
 	for {
 		err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
@@ -28,7 +30,7 @@ func acquireLock(lockPath string) (*os.File, error) {
 			return nil, fmt.Errorf("timeout acquiring lock")
 		}
 
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(config.LockRetryInterval)
 	}
 }
 

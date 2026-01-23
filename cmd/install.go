@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -170,14 +171,5 @@ func runInstall(cmd *cobra.Command, args []string) error {
 }
 
 func containsPair(cmd string) bool {
-	return contains(cmd, "pair hook")
-}
-
-func contains(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
+	return strings.Contains(cmd, "pair hook")
 }

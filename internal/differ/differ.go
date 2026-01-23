@@ -17,6 +17,9 @@ type FileState struct {
 	Exists  bool
 }
 
+// maxStateEntries limits memory by capping the number of tracked files
+const maxStateEntries = 1000
+
 type Differ struct {
 	rootDir      string
 	maxDiffLines int
@@ -116,7 +119,7 @@ func (d *Differ) GenerateDiff(path string) (string, error) {
 		return "", nil
 	}
 
-	// Update state
+	// Update state (with memory limit enforcement)
 	if currentExists {
 		d.state[path] = FileState{
 			Hash:    d.hashContent(currentContent),
@@ -125,6 +128,11 @@ func (d *Differ) GenerateDiff(path string) (string, error) {
 		}
 	} else {
 		d.state[path] = FileState{Exists: false}
+	}
+
+	// Prune old entries if we exceed the limit
+	if len(d.state) > maxStateEntries {
+		d.pruneOldEntries()
 	}
 
 	// Truncate if too long
@@ -172,12 +180,27 @@ func (d *Differ) formatUnifiedDiff(relPath, oldContent, newContent string) strin
 	sb.WriteString(fmt.Sprintf("--- a/%s\n", relPath))
 	sb.WriteString(fmt.Sprintf("+++ b/%s\n", relPath))
 
+	// For very large files, avoid O(mn) LCS computation
+	if len(oldLines) > config.MaxLCSLines || len(newLines) > config.MaxLCSLines {
+		return d.formatSimpleDiff(relPath, oldLines, newLines)
+	}
+
 	// Generate hunks
 	hunks := d.generateHunks(oldLines, newLines)
 	for _, hunk := range hunks {
 		sb.WriteString(hunk)
 	}
 
+	return sb.String()
+}
+
+// formatSimpleDiff creates a simple diff for large files without LCS computation
+func (d *Differ) formatSimpleDiff(relPath string, oldLines, newLines []string) string {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("--- a/%s\n", relPath))
+	sb.WriteString(fmt.Sprintf("+++ b/%s\n", relPath))
+	sb.WriteString(fmt.Sprintf("@@ -%d,%d +%d,%d @@\n", 1, len(oldLines), 1, len(newLines)))
+	sb.WriteString(fmt.Sprintf("[File too large for detailed diff: %d -> %d lines]\n", len(oldLines), len(newLines)))
 	return sb.String()
 }
 
@@ -338,9 +361,25 @@ func (d *Differ) truncateIfNeeded(diff string) string {
 	return truncated
 }
 
-func max(a, b int) int {
-	if a > b {
-		return a
+// pruneOldEntries removes entries to stay under memory limit
+// Since we don't track access time, we remove entries for non-existent files first,
+// then remove arbitrary entries until under limit
+func (d *Differ) pruneOldEntries() {
+	// First pass: remove entries for deleted files
+	for path, state := range d.state {
+		if !state.Exists {
+			delete(d.state, path)
+		}
+		if len(d.state) <= maxStateEntries/2 {
+			return
+		}
 	}
-	return b
+
+	// Second pass: remove entries until under half the limit
+	for path := range d.state {
+		delete(d.state, path)
+		if len(d.state) <= maxStateEntries/2 {
+			return
+		}
+	}
 }

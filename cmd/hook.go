@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -132,7 +133,7 @@ func runHookPrompt(cmd *cobra.Command, args []string) error {
 
 	if diffs != "" {
 		// Output formatted diffs to stdout
-		fmt.Print(queue.FormatOutput(diffs))
+		fmt.Print(formatOutput(diffs))
 	}
 
 	return nil
@@ -163,7 +164,7 @@ func runHookStop(cmd *cobra.Command, args []string) error {
 	// Terminate the process (platform-specific)
 	if err := terminateProcess(pid); err != nil {
 		// Process might already be dead
-		if err.Error() != "os: process already finished" {
+		if !errors.Is(err, os.ErrProcessDone) {
 			fmt.Fprintf(os.Stderr, "pair: warning: failed to stop watcher: %v\n", err)
 		}
 	}
@@ -173,4 +174,16 @@ func runHookStop(cmd *cobra.Command, args []string) error {
 	q.Cleanup()
 
 	return nil
+}
+
+func formatOutput(diffs string) string {
+	if diffs == "" {
+		return ""
+	}
+
+	return fmt.Sprintf(`=== External File Changes Detected ===
+
+%s
+=== End of External Changes ===
+`, diffs)
 }

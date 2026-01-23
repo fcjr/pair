@@ -143,15 +143,3 @@ func (q *Queue) Cleanup() error {
 func endsWithNewline(s string) bool {
 	return len(s) > 0 && s[len(s)-1] == '\n'
 }
-
-func FormatOutput(diffs string) string {
-	if diffs == "" {
-		return ""
-	}
-
-	return fmt.Sprintf(`=== External File Changes Detected ===
-
-%s
-=== End of External Changes ===
-`, diffs)
-}

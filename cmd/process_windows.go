@@ -3,8 +3,9 @@
 package cmd
 
 import (
-	"os"
 	"os/exec"
+
+	"golang.org/x/sys/windows"
 )
 
 func setDetachedProcess(cmd *exec.Cmd) {
@@ -13,23 +14,26 @@ func setDetachedProcess(cmd *exec.Cmd) {
 }
 
 func isProcessRunning(pid int) bool {
-	process, err := os.FindProcess(pid)
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return false
 	}
-	// On Windows, FindProcess always succeeds, so we try to get process info
-	// by attempting to kill with signal 0 (which doesn't work on Windows)
-	// Instead, we'll just check if we can find the process
-	// A more robust check would use Windows API, but this is a reasonable approximation
-	_ = process
-	return true // Windows FindProcess doesn't validate, assume running
+	defer windows.CloseHandle(handle)
+
+	var exitCode uint32
+	if err := windows.GetExitCodeProcess(handle, &exitCode); err != nil {
+		return false
+	}
+	// STILL_ACTIVE = 259
+	return exitCode == 259
 }
 
 func terminateProcess(pid int) error {
-	process, err := os.FindProcess(pid)
+	handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))
 	if err != nil {
 		return err
 	}
-	// On Windows, we use Kill() since there's no SIGTERM
-	return process.Kill()
+	defer windows.CloseHandle(handle)
+
+	return windows.TerminateProcess(handle, 1)
 }

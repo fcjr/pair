@@ -1,6 +1,7 @@
 package watcher
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,9 @@ type Watcher struct {
 	mu           sync.Mutex
 	pending      map[string]fsnotify.Op
 	debounceStop chan struct{}
+	errLog       func(format string, args ...interface{})
+	wg           sync.WaitGroup
+	stopOnce     sync.Once
 }
 
 func New(rootDir string, cfg *config.Config) (*Watcher, error) {
@@ -39,10 +43,13 @@ func New(rootDir string, cfg *config.Config) (*Watcher, error) {
 		rootDir:      rootDir,
 		ignores:      cfg.Ignore,
 		debounceMS:   cfg.DebounceMS,
-		events:       make(chan Event, 100),
+		events:       make(chan Event, config.EventChannelBuffer),
 		done:         make(chan struct{}),
 		pending:      make(map[string]fsnotify.Op),
 		debounceStop: make(chan struct{}),
+		errLog: func(format string, args ...interface{}) {
+			fmt.Fprintf(os.Stderr, "pair: "+format+"\n", args...)
+		},
 	}
 
 	return w, nil
@@ -55,6 +62,7 @@ func (w *Watcher) Start() error {
 	}
 
 	// Start event processing
+	w.wg.Add(2)
 	go w.processEvents()
 	go w.debounceLoop()
 
@@ -66,9 +74,14 @@ func (w *Watcher) Events() <-chan Event {
 }
 
 func (w *Watcher) Stop() error {
-	close(w.done)
-	close(w.debounceStop)
-	return w.fsWatcher.Close()
+	var err error
+	w.stopOnce.Do(func() {
+		close(w.done)
+		close(w.debounceStop)
+		w.wg.Wait()
+		err = w.fsWatcher.Close()
+	})
+	return err
 }
 
 func (w *Watcher) shouldIgnore(path string) bool {
@@ -108,7 +121,8 @@ func (w *Watcher) shouldIgnore(path string) bool {
 func (w *Watcher) addDirRecursive(root string) error {
 	return filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
-			return nil // Skip errors
+			w.errLog("error accessing %s: %v", path, err)
+			return nil // Skip errors, continue walking
 		}
 
 		if w.shouldIgnore(path) {
@@ -120,7 +134,7 @@ func (w *Watcher) addDirRecursive(root string) error {
 
 		if info.IsDir() {
 			if err := w.fsWatcher.Add(path); err != nil {
-				return nil // Skip errors for individual directories
+				w.errLog("failed to watch directory %s: %v", path, err)
 			}
 		}
 
@@ -129,6 +143,7 @@ func (w *Watcher) addDirRecursive(root string) error {
 }
 
 func (w *Watcher) processEvents() {
+	defer w.wg.Done()
 	for {
 		select {
 		case <-w.done:
@@ -163,12 +178,13 @@ func (w *Watcher) processEvents() {
 			if !ok {
 				return
 			}
-			_ = err // Log errors in production
+			w.errLog("watcher error: %v", err)
 		}
 	}
 }
 
 func (w *Watcher) debounceLoop() {
+	defer w.wg.Done()
 	ticker := time.NewTicker(time.Duration(w.debounceMS) * time.Millisecond)
 	defer ticker.Stop()
 
@@ -211,14 +227,14 @@ func (w *Watcher) IsBinaryFile(path string) bool {
 		return true
 	}
 
-	// Read first 512 bytes to detect binary content
+	// Read first bytes to detect binary content
 	f, err := os.Open(path)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
 
-	buf := make([]byte, 512)
+	buf := make([]byte, config.BinaryDetectionBytes)
 	n, err := f.Read(buf)
 	if err != nil {
 		return false

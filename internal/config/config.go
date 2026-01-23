@@ -3,8 +3,27 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"time"
 
 	"gopkg.in/yaml.v3"
+)
+
+const (
+	// EventChannelBuffer is the size of the watcher event channel
+	EventChannelBuffer = 100
+
+	// LockTimeout is how long to wait for file locks
+	LockTimeout = 5 * time.Second
+
+	// LockRetryInterval is how often to retry acquiring a lock
+	LockRetryInterval = 10 * time.Millisecond
+
+	// BinaryDetectionBytes is bytes to read for binary file detection
+	BinaryDetectionBytes = 512
+
+	// MaxLCSLines is the maximum number of lines for LCS diff computation
+	// Files larger than this will use a simpler diff format
+	MaxLCSLines = 1000
 )
 
 type Config struct {
@@ -37,19 +56,20 @@ func DefaultConfig() *Config {
 	}
 }
 
-func ConfigPath() string {
+func ConfigPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return filepath.Join(home, ".pair", "config.yaml")
+	return filepath.Join(home, ".pair", "config.yaml"), nil
 }
 
 func Load() (*Config, error) {
 	cfg := DefaultConfig()
 
-	configPath := ConfigPath()
-	if configPath == "" {
+	configPath, err := ConfigPath()
+	if err != nil {
+		// Can't determine home directory, use defaults
 		return cfg, nil
 	}
 
