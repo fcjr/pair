@@ -28,4 +28,5 @@ func init() {
 	rootCmd.AddCommand(clearCmd)
 	rootCmd.AddCommand(installCmd)
 	rootCmd.AddCommand(uninstallCmd)
+	rootCmd.AddCommand(mcpCmd)
 }

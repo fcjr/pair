@@ -183,6 +183,9 @@ func formatOutput(diffs string) string {
 
 	return fmt.Sprintf(`=== External File Changes Detected ===
 
+The following files were modified outside of Claude Code. Use the pair_edit MCP tool
+to write changes to these files - this keeps state synchronized and avoids re-reading.
+
 %s
 === End of External Changes ===
 `, diffs)

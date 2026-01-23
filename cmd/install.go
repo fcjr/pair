@@ -39,6 +39,12 @@ type Settings struct {
 	Unknown map[string]interface{} `json:"-"`
 }
 
+var installMCPOnly bool
+
+func init() {
+	installCmd.Flags().BoolVar(&installMCPOnly, "mcp-only", false, "Only install MCP configuration (skip hooks)")
+}
+
 func runInstall(cmd *cobra.Command, args []string) error {
 	// Find executable path
 	executable, err := os.Executable()
@@ -50,6 +56,16 @@ func runInstall(cmd *cobra.Command, args []string) error {
 	executable, err = filepath.EvalSymlinks(executable)
 	if err != nil {
 		return fmt.Errorf("failed to resolve executable path: %w", err)
+	}
+
+	// Install MCP configuration
+	if err := installMCPConfig(executable); err != nil {
+		return err
+	}
+
+	// If --mcp-only flag is set, skip hooks installation
+	if installMCPOnly {
+		return nil
 	}
 
 	// Get settings path
@@ -172,4 +188,57 @@ func runInstall(cmd *cobra.Command, args []string) error {
 
 func containsPair(cmd string) bool {
 	return strings.Contains(cmd, "pair hook")
+}
+
+func installMCPConfig(executable string) error {
+	// Get current working directory for the MCP config
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("failed to get current directory: %w", err)
+	}
+
+	mcpConfigPath := filepath.Join(cwd, ".mcp.json")
+
+	// Read existing MCP config if it exists
+	var rawConfig map[string]interface{}
+	if data, err := os.ReadFile(mcpConfigPath); err == nil {
+		if err := json.Unmarshal(data, &rawConfig); err != nil {
+			return fmt.Errorf("failed to parse existing MCP config: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("failed to read MCP config: %w", err)
+	}
+
+	if rawConfig == nil {
+		rawConfig = make(map[string]interface{})
+	}
+
+	// Create or update mcpServers section
+	mcpServers, ok := rawConfig["mcpServers"].(map[string]interface{})
+	if !ok {
+		mcpServers = make(map[string]interface{})
+	}
+
+	// Add pair MCP server configuration
+	mcpServers["pair"] = map[string]interface{}{
+		"command": executable,
+		"args":    []string{"mcp"},
+	}
+
+	rawConfig["mcpServers"] = mcpServers
+
+	// Write updated config
+	data, err := json.MarshalIndent(rawConfig, "", "  ")
+	if err != nil {
+		return fmt.Errorf("failed to serialize MCP config: %w", err)
+	}
+
+	if err := os.WriteFile(mcpConfigPath, data, 0644); err != nil {
+		return fmt.Errorf("failed to write MCP config: %w", err)
+	}
+
+	fmt.Printf("MCP configuration installed: %s\n", mcpConfigPath)
+	fmt.Println("  - pair: Exposes pair_edit tool for synchronized file writes")
+
+	return nil
 }

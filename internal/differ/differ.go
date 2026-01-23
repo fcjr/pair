@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/fcjr/pair/internal/config"
+	"github.com/fcjr/pair/internal/state"
 )
 
 type FileState struct {
@@ -24,6 +25,7 @@ type Differ struct {
 	rootDir      string
 	maxDiffLines int
 	state        map[string]FileState
+	sessionID    string
 	mu           sync.RWMutex
 }
 
@@ -33,6 +35,62 @@ func New(rootDir string, cfg *config.Config) *Differ {
 		maxDiffLines: cfg.MaxDiffLines,
 		state:        make(map[string]FileState),
 	}
+}
+
+// SetSessionID sets the session ID for external state synchronization
+func (d *Differ) SetSessionID(sessionID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.sessionID = sessionID
+}
+
+// LoadExternalState checks for external state updates (e.g., from MCP server)
+// and updates the internal state if the file's current content matches.
+// This prevents spurious diffs when the MCP server writes a file.
+func (d *Differ) LoadExternalState(path string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.sessionID == "" {
+		return nil // No session, skip
+	}
+
+	stateMgr := state.New(d.sessionID)
+	extState, err := stateMgr.Load(path)
+	if err != nil {
+		return err
+	}
+	if extState == nil {
+		return nil // No external state for this file
+	}
+
+	// Read current file content
+	currentContent, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			// File was deleted, remove external state
+			stateMgr.Delete(path)
+			return nil
+		}
+		return err
+	}
+
+	// Check if current content matches the external state's hash
+	currentHash := d.hashContent(currentContent)
+	if currentHash == extState.Hash {
+		// Content matches - update internal state to reflect MCP server's write
+		d.state[path] = FileState{
+			Hash:    currentHash,
+			Content: string(currentContent),
+			Exists:  true,
+		}
+		// Clean up the external state file since we've synced
+		stateMgr.Delete(path)
+	}
+	// If hashes don't match, user made additional changes after MCP write,
+	// so we should generate a diff showing those changes
+
+	return nil
 }
 
 func (d *Differ) hashContent(content []byte) string {

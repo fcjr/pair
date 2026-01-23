@@ -55,6 +55,7 @@ func runWatch(cmd *cobra.Command, args []string) error {
 
 	// Create differ
 	d := differ.New(watchDir, cfg)
+	d.SetSessionID(watchSessionID)
 
 	// Create queue
 	q := queue.New(watchSessionID)
@@ -92,6 +93,11 @@ func runWatch(cmd *cobra.Command, args []string) error {
 			// Skip binary files
 			if w.IsBinaryFile(event.Path) {
 				continue
+			}
+
+			// Check for external state updates (e.g., from MCP server)
+			if err := d.LoadExternalState(event.Path); err != nil {
+				fmt.Fprintf(os.Stderr, "pair: error loading external state for %s: %v\n", event.Path, err)
 			}
 
 			// Generate diff
